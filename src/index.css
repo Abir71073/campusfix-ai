@@ -1,0 +1,37 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Bebas Neue", sans-serif;
+  --font-sans: "Inter", sans-serif;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: #000;
+  color: #fff;
+  background-image: radial-gradient(circle at 50% 0%, #1e1b4b, #000 60%);
+  min-height: 100vh;
+}
+
+.gta-gradient {
+  background: linear-gradient(90deg, #ff5a00, #f701c4, #00f0ff);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+.gta-title {
+  font-family: var(--font-display);
+}
+
+/* Hide scrollbars globally but allow scrolling */
+::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+* {
+  -ms-overflow-style: none; /* IE and Edge */
+  scrollbar-width: none; /* Firefox */
+}
