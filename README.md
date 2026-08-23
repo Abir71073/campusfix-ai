@@ -2,13 +2,14 @@
 
 CampusFix is a comprehensive, AI-powered campus incident management system. It allows students to report issues, enables administrative oversight, and assigns tasks to staff members efficiently. The application features real-time blueprint mapping, AI-based incident prioritization and summarization, and comprehensive dashboards for all user roles.
 
-## Features
+## Unique Product Features
 
-- **Role-Based Dashboards**: Tailored views for Students, Staff, and Administrators.
-- **AI-Powered Analysis**: Automatically categorizes, prioritizes, and merges duplicate incident reports.
-- **Interactive Blueprint Map**: Visual representation of the campus with live incident markers.
-- **Staff Assignment & Tracking**: Real-time filtering and assignment based on staff availability and specialization.
-- **Predictive Maintenance**: Analytics on incident trends and infrastructure health.
+- **AI-Powered Deduplication & Clustering**: Uses advanced LLM analysis (via Groq API) to automatically detect and merge duplicate reports from multiple students into a single master incident, reducing administrative clutter.
+- **Automated Priority Scoring**: Intelligently calculates an issue's priority score based on safety risk, operational severity, and the volume of similar reports, ensuring critical infrastructure issues are addressed first.
+- **Interactive Blueprint Mapping**: Goes beyond standard maps by featuring a custom 2D/3D spatial blueprint of the campus, allowing staff to visualize incident clusters and navigate directly to the exact location of a reported issue.
+- **Predictive Maintenance Analytics**: Analyzes historical incident data to identify anomalies, forecast potential future infrastructure failures, and highlight high-risk zones before they break down.
+- **Smart Technician Dispatch**: Features real-time availability tracking and specialty-based filtering, allowing administrators to assign the right technician (e.g., plumber vs. electrician) to the right job instantly.
+- **Role-Based Ecosystem**: A fully integrated full-stack environment providing tailored, distinct experiences for Students (reporters), Staff (resolvers), and Administrators (overseers).
 
 ## Team Members
 
