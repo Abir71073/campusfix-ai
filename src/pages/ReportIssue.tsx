@@ -180,6 +180,7 @@ export function ReportIssue() {
             <label className="block text-sm font-medium text-zinc-300 mb-2">Problem Description <span className="text-pink-500">*</span></label>
             <p className="text-xs text-zinc-500 mb-3">Just type naturally as if you were talking to someone. The AI understands multiple languages.</p>
             <textarea
+              maxLength={2000}
               rows={5}
               placeholder="e.g. The ceiling fan in room 304 has been making a strange grinding noise since yesterday..."
               value={description}

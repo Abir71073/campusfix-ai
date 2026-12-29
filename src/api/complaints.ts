@@ -3,11 +3,13 @@ import { db } from '../db/index.ts';
 import { complaints, incidents, userFlags } from '../db/schema.ts';
 import { requireAuth } from './auth.ts';
 import { analyzeComplaint, clusterComplaint } from '../ai/analyzer.ts';
-import { eq, desc } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { roomIds } from '../lib/rooms.ts';
+import { and, eq, desc, notInArray, sql, countDistinct } from 'drizzle-orm';
 
 export const complaintsRouter = Router();
 
-function calculatePriority(severity: string, safetyRisk: string, duplicates: number, unresolvedHours: number): { score: number, reasons: any[] } {
+function calculatePriority(severity: string, safetyRisk: string, reporters: number): { score: number, reasons: any[] } {
   let score = 0;
   const reasons = [];
 
@@ -17,10 +19,10 @@ function calculatePriority(severity: string, safetyRisk: string, duplicates: num
   
   if (safetyRisk === 'CRITICAL' || safetyRisk === 'HIGH') { score += 30; reasons.push({ reason: 'High safety risk', score: +30 }); }
   
-  if (duplicates > 0) {
-    const dupScore = Math.min(20, duplicates * 10);
+  if (reporters > 1) {
+    const dupScore = Math.min(20, (reporters - 1) * 10);
     score += dupScore;
-    reasons.push({ reason: `${duplicates + 1} users affected`, score: +dupScore });
+    reasons.push({ reason: `${reporters} distinct reporters`, score: +dupScore });
   }
 
   score = Math.min(100, score);
@@ -29,11 +31,15 @@ function calculatePriority(severity: string, safetyRisk: string, duplicates: num
 
 complaintsRouter.post('/', requireAuth, async (req: any, res) => {
   try {
-    const { description, location } = req.body;
+    const description = typeof req.body?.description === 'string' ? req.body.description.trim() : '';
+    const location = req.body?.location;
+    if (!description || description.length > 2000 || !roomIds.has(location)) {
+      return res.status(400).json({ error: 'Select a room and describe the issue in 1–2000 characters.' });
+    }
     const userId = req.user.id;
 
     // 1. Analyze with AI
-    const analysis = await analyzeComplaint(description);
+    const analysis = await analyzeComplaint(description, location);
     
     if (analysis.isValid === false) {
       if (analysis.isProfane) {
@@ -45,73 +51,63 @@ complaintsRouter.post('/', requireAuth, async (req: any, res) => {
       return res.status(400).json({ error: analysis.rejectionReason, isInvalid: true, isProfane: analysis.isProfane });
     }
     
-    // 2. Fetch existing open incidents for clustering
-    const openIncidents = await db.select().from(incidents).where(eq(incidents.status, 'REPORTED'));
-    
-    // 3. Check for duplicates
-    let matchedIncidentId = await clusterComplaint(analysis, openIncidents);
-    
-    let finalStatus = 'PENDING_ANALYSIS';
-    
-    if (matchedIncidentId) {
-      finalStatus = 'MERGED';
-      
-      // Update priority of the existing incident due to duplicate
-      const [existingInc] = await db.select().from(incidents).where(eq(incidents.id, matchedIncidentId));
-      if (existingInc) {
-        // Fetch all complaints for this incident to count
-        const related = await db.select().from(complaints).where(eq(complaints.incidentId, matchedIncidentId));
-        const dupCount = related.length + 1; // +1 for the new one
-        const priority = calculatePriority(existingInc.severity, existingInc.safetyRisk, dupCount, 0); // simplification for hours
-        
-        await db.update(incidents).set({
-          priorityScore: priority.score,
-          priorityReasons: JSON.stringify(priority.reasons)
-        }).where(eq(incidents.id, matchedIncidentId));
+    const scope = and(eq(incidents.location, location),
+      notInArray(incidents.status, ['RESOLVED', 'CLOSED']));
+    // A summary may omit the appliance. Recover it from the initial report.
+    const asset = sql<string | null>`(select c.ai_object from complaints c
+      where c.incident_id = incidents.id order by c.id limit 1)`;
+    const sameCategory = eq(incidents.category, analysis.category);
+    // Only pass alphanumeric terms to the OR query. Exact text takes precedence.
+    const terms = (analysis.object + ' ' + analysis.problem).toLowerCase().match(/[\p{L}\p{N}]+/gu)?.slice(0, 32);
+    const rank = terms
+      ? sql`ts_rank(to_tsvector('simple', concat_ws(' ', ${asset}, ${incidents.description})), to_tsquery('simple', ${terms.join(' | ')}))`
+      : sql`0::real`;
+    const exact = and(sameCategory, sql`lower(${incidents.description}) = lower(${analysis.problem})`);
+    const candidates = await db.select({
+      id: incidents.id, category: incidents.category, location: incidents.location,
+      description: incidents.description, object: asset.as('asset')
+    }).from(incidents).where(scope)
+      .orderBy(desc(exact), desc(rank), desc(sameCategory), desc(incidents.createdAt)).limit(5);
+    const match = await clusterComplaint(analysis, candidates);
+
+    const complaint = await db.transaction(async tx => {
+      // Re-check after inference in case a ticket was closed or created concurrently.
+      const [existing] = await tx.select().from(incidents)
+        .where(and(scope, match ? eq(incidents.id, match) : exact)).limit(1).for('update');
+      const incidentId = existing?.id ?? 'CF-' + randomUUID();
+      if (!existing) {
+        const priority = calculatePriority(analysis.severity, analysis.safetyRisk, 1);
+        await tx.insert(incidents).values({
+          id: incidentId, title: `${analysis.category} issue — ${location}`,
+          description: analysis.problem, category: analysis.category, location,
+          severity: analysis.severity, safetyRisk: analysis.safetyRisk,
+          priorityScore: priority.score, priorityReasons: JSON.stringify(priority.reasons)
+        });
       }
-    } else {
-      finalStatus = 'REPORTED';
-      // Create new incident
-      const newIncId = `CF-${Math.floor(1000 + Math.random() * 9000)}`;
-      matchedIncidentId = newIncId;
-      
-      const priority = calculatePriority(analysis.severity, analysis.safetyRisk, 0, 0);
-      
-      await db.insert(incidents).values({
-        id: newIncId,
-        title: `${analysis.category} issue — ${analysis.location}`,
-        description: analysis.problem,
-        category: analysis.category,
-        location: analysis.location || location,
-        severity: analysis.severity,
-        safetyRisk: analysis.safetyRisk,
-        priorityScore: priority.score,
-        priorityReasons: JSON.stringify(priority.reasons),
-        status: 'REPORTED',
-        lat: analysis.lat,
-        lng: analysis.lng
-      });
-    }
 
-    // 4. Save complaint
-    const [newComplaint] = await db.insert(complaints).values({
-      userId,
-      description,
-      location,
-      aiCategory: analysis.category,
-      aiObject: analysis.object,
-      aiLocation: analysis.location,
-      aiProblem: analysis.problem,
-      aiDuration: analysis.duration,
-      aiSafetyRisk: analysis.safetyRisk,
-      aiSeverity: analysis.severity,
-      aiLat: analysis.lat,
-      aiLng: analysis.lng,
-      incidentId: matchedIncidentId,
-      status: finalStatus,
-    }).returning();
+      const [saved] = await tx.insert(complaints).values({
+        userId, description, location, incidentId, status: existing ? 'MERGED' : 'REPORTED',
+        aiCategory: analysis.category, aiObject: analysis.object, aiLocation: location,
+        aiProblem: analysis.problem, aiDuration: analysis.duration,
+        aiSafetyRisk: analysis.safetyRisk, aiSeverity: analysis.severity
+      }).returning();
 
-    res.json({ complaint: newComplaint, analysis, incidentId: matchedIncidentId });
+      if (existing) {
+        const [counts] = await tx.select({ reporters: countDistinct(complaints.userId) })
+          .from(complaints).where(eq(complaints.incidentId, incidentId));
+        const levels = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
+        const higher = <T extends string>(a: T, b: T) => levels.indexOf(a) >= levels.indexOf(b) ? a : b;
+        const severity = higher(existing.severity, analysis.severity);
+        const safetyRisk = higher(existing.safetyRisk, analysis.safetyRisk);
+        const priority = calculatePriority(severity, safetyRisk, counts.reporters);
+        await tx.update(incidents).set({
+          severity, safetyRisk, priorityScore: priority.score,
+          priorityReasons: JSON.stringify(priority.reasons), updatedAt: new Date()
+        }).where(eq(incidents.id, incidentId));
+      }
+      return saved;
+    });
+    res.json({ complaint, analysis, incidentId: complaint.incidentId });
   } catch (error: any) {
     console.error("Failed to submit complaint:", error);
     res.status(500).json({ error: error.message });

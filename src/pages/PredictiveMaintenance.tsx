@@ -11,18 +11,20 @@ export function PredictiveMaintenance() {
       headers: { Authorization: `Bearer ${token}` }
     })
     .then(r => r.json())
-    .then(setData);
+    .then(setData)
+    .catch(() => setData({ error: true }));
   }, [token]);
 
-  if (!data) return <div className="p-8 text-center text-zinc-500 animate-pulse">Running AI analysis...</div>;
+  if (data?.error) return <p role="alert">Could not load incident history.</p>;
+  if (!data) return <div className="p-8 text-center text-zinc-500 animate-pulse">Loading incident history…</div>;
 
   return (
     <div className="space-y-8 animate-in fade-in duration-500">
       <div>
         <h1 className="text-4xl font-display gta-gradient uppercase tracking-wide text-white flex items-center gap-3">
-          <Cpu className="w-6 h-6 text-indigo-600" /> Predictive Maintenance
+          <Cpu className="w-6 h-6 text-indigo-600" /> Maintenance trends
         </h1>
-        <p className="text-sm text-zinc-500 mt-1">AI-driven insights analyzing historical data to prevent future infrastructure failures.</p>
+        <p className="text-sm text-zinc-500 mt-1">Rooms with at least three incidents in one category over 28 days. Five or more trigger a high risk flag.</p>
       </div>
 
       {data.anomalies?.length > 0 && (
@@ -49,6 +51,7 @@ export function PredictiveMaintenance() {
         <h2 className="text-lg font-display text-xl uppercase tracking-wider text-white flex items-center gap-2">
           <CalendarClock className="w-5 h-5 text-indigo-400" /> Maintenance Alerts
         </h2>
+        {!data.alerts.length && <p className="text-zinc-400">No rooms reached the alert threshold in the past 28 days.</p>}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {data.alerts?.map((alert: any) => (
             <div key={alert.id} className="bg-zinc-950/80 backdrop-blur-md rounded-2xl border border-pink-500/20 p-6 shadow-sm hover:shadow-md transition-shadow">
@@ -61,12 +64,12 @@ export function PredictiveMaintenance() {
               <h3 className="text-2xl font-display text-white uppercase tracking-wide text-white mb-2">{alert.location}</h3>
               <div className="space-y-3">
                 <div>
-                  <p className="text-xs font-semibold text-zinc-600 uppercase tracking-wider mb-1">AI Reasoning</p>
+                  <p className="text-xs font-semibold text-zinc-600 uppercase tracking-wider mb-1">Incident history</p>
                   <p className="text-sm text-zinc-300">{alert.reason}</p>
                 </div>
                 <div className="pt-3 border-t border-cyan-500/20">
                   <p className="text-xs font-semibold text-zinc-600 uppercase tracking-wider mb-1">Action Required</p>
-                  <p className="text-sm font-medium text-indigo-700">{alert.recommendation}</p>
+                  <p className="text-sm font-medium text-indigo-300">{alert.recommendation}</p>
                 </div>
               </div>
             </div>

@@ -92,9 +92,9 @@ export function AdminDashboard() {
         >
           <div className="flex justify-between items-start">
             <div>
-              <p className="text-sm font-medium text-zinc-500">Overall Health</p>
+              <p className="text-sm font-medium text-zinc-500">Resolution rate</p>
               <h3 className="text-5xl font-display text-emerald-500 uppercase tracking-wide mt-1">
-                {data.stats.healthScore}<span className="text-2xl text-emerald-500/50">/100</span>
+                {data.stats.healthScore == null ? '—' : `${data.stats.healthScore}%`}
               </h3>
             </div>
             <div className="p-2 bg-emerald-950/30 text-emerald-500 rounded-lg"><TrendingUp className="w-5 h-5" /></div>
@@ -172,16 +172,18 @@ export function AdminDashboard() {
           className="bg-zinc-950/80 backdrop-blur-md rounded-2xl border border-pink-500/20 shadow-sm"
         >
           <div className="p-5 border-b border-cyan-500/20">
-            <h3 className="font-display text-xl uppercase tracking-wider text-white">Subsystem Health</h3>
+            <h3 className="font-display text-xl uppercase tracking-wider text-white">Resolution by category</h3>
           </div>
           <div className="p-5 space-y-5">
+            <p className="text-sm text-zinc-400">Incidents opened in the past 30 days plus older unresolved cases.</p>
+            {!data.healthCategories.length && <p>No incidents in scope.</p>}
             {data.healthCategories.map((cat: any) => (
               <div key={cat.category}>
                 <div className="flex justify-between items-center mb-2">
                   <span className="text-sm font-medium text-zinc-300">{cat.category}</span>
                   <span className={cn("text-sm font-bold", 
                     cat.score < 70 ? 'text-red-500' : cat.score < 85 ? 'text-yellow-500' : 'text-emerald-500'
-                  )}>{cat.score}/100</span>
+                  )}>{cat.score}%</span>
                 </div>
                 <div className="h-2 w-full bg-zinc-900 rounded-full overflow-hidden">
                   <motion.div 
