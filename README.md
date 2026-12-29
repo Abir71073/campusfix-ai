@@ -1,15 +1,20 @@
 # CampusFix
 
-CampusFix is a comprehensive, AI-powered campus incident management system. It allows students to report issues, enables administrative oversight, and assigns tasks to staff members efficiently. The application features real-time blueprint mapping, AI-based incident prioritization and summarization, and comprehensive dashboards for all user roles.
+CampusFix lets students report facilities problems on a campus floor plan. Administrators triage incidents, assign staff and monitor repairs.
 
-## Unique Product Features
+## How triage works
 
-- **AI-Powered Deduplication & Clustering**: Uses advanced LLM analysis (via Groq API) to automatically detect and merge duplicate reports from multiple students into a single master incident, reducing administrative clutter.
-- **Automated Priority Scoring**: Intelligently calculates an issue's priority score based on safety risk, operational severity, and the volume of similar reports, ensuring critical infrastructure issues are addressed first.
-- **Interactive Blueprint Mapping**: Goes beyond standard maps by featuring a custom 2D/3D spatial blueprint of the campus, allowing staff to visualize incident clusters and navigate directly to the exact location of a reported issue.
-- **Predictive Maintenance Analytics**: Analyzes historical incident data to identify anomalies, forecast potential future infrastructure failures, and highlight high-risk zones before they break down.
-- **Smart Technician Dispatch**: Features real-time availability tracking and specialty-based filtering, allowing administrators to assign the right technician (e.g., plumber vs. electrician) to the right job instantly.
-- **Role-Based Ecosystem**: A fully integrated full-stack environment providing tailored, distinct experiences for Students (reporters), Staff (resolvers), and Administrators (overseers).
+- **Location** comes from the shared blueprint room list. New reports leave GPS fields empty. Existing records are unchanged.
+- **Matching** considers unresolved incidents in the same room, including assigned work. PostgreSQL ranks same-category exact descriptions first, then equipment and symptom text relevance, category agreement and recency. Cross-category matches require model verification. Up to five candidates go to Groq for verification. Same-category normalized exact matches skip this second request. The model must return a shortlisted ID and confidence above 75. This threshold is a heuristic. Without Groq, local rules classify reports and only exact normalized text merges.
+- **Priority** uses the highest reported severity and safety risk. Each additional distinct reporter adds 10 points up to 20. Repeat reports from one account add no extra points.
+- **Maintenance trends** flag three or more separate incidents per room and category in 28 days. Five trigger high risk. A spike requires at least three incidents in seven days and at least twice the previous three weeks’ weekly average. These rules highlight inspection needs. They do not predict equipment failure dates.
+- **Resolution rate** counts resolved or closed incidents among those opened in the last 30 days plus any older unresolved backlog. Empty history displays a dash.
+
+## Verification
+
+Run `npm test` for local API tests with in-memory PGlite and simulated model responses. Run `npm run lint` and `npm run build` for type and production checks.
+
+Use `npm run evaluate` for offline matching metrics on eight synthetic pairs. For an optional comparison, `npm run evaluate -- --live` sends synthetic examples to Groq and may incur API charges. The script measures the final matching decision on supplied pairs, excluding retrieval and classification. The sample is too small to estimate campus-wide accuracy. Review missed paraphrases and false merges before changing the threshold.
 
 ## Team Members
 
@@ -68,16 +73,16 @@ CampusFix is a comprehensive, AI-powered campus incident management system. It a
 ## Installation Guide
 
 ### Prerequisites
-- [Node.js](https://nodejs.org/) (v18 or higher recommended)
-- PostgreSQL database
+- [Node.js](https://nodejs.org/) (v22 or higher recommended)
+- Embedded PostgreSQL via PGlite (installed with dependencies)
 - Groq API Key for AI features
 
 ### Setup
 
 1. **Clone the repository**
    ```bash
-   git clone <your-repository-url>
-   cd campusfix
+   git clone https://github.com/Abir71073/campusfix-ai.git
+   cd campusfix-ai
    ```
 
 2. **Install dependencies**
@@ -90,14 +95,10 @@ CampusFix is a comprehensive, AI-powered campus incident management system. It a
    ```bash
    cp .env.example .env
    ```
-   Add your database URL and API Key:
-   ```env
-   DATABASE_URL="postgresql://user:password@localhost:5432/campusfix"
-   GROQ_API_KEY="your_groq_api_key_here"
-   ```
+   Set a private `JWT_SECRET`. Set `GROQ_API_KEY` for AI analysis or leave it blank to run offline.
 
 4. **Initialize Database**
-   The application uses a PostgreSQL connection. Ensure your database is running, then the server will automatically initialize the tables upon starting via the `init.ts` script.
+   The server initializes tables and indexes in the local `.database` folder on startup.
 
 5. **Run the Application**
    For development, this runs both the Express backend and Vite frontend via `tsx`:

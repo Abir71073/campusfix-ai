@@ -28,7 +28,7 @@ export function DashboardLayout() {
     ADMIN: [
       { name: 'Dashboard', path: '/admin', icon: BarChart3 },
       { name: 'Incidents', path: '/admin/incidents', icon: AlertCircle },
-      { name: 'Predictive', path: '/admin/predictions', icon: Settings },
+      { name: 'Maintenance', path: '/admin/predictions', icon: Settings },
       { name: 'Campus Map', path: '/map', icon: Map },
     ]
   };

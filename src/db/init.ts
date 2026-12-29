@@ -42,6 +42,9 @@ export async function initDb() {
       resolved_at TIMESTAMP
     );
 
+    CREATE INDEX IF NOT EXISTS incident_candidates ON incidents (location, category, status);
+    CREATE INDEX IF NOT EXISTS incident_history ON incidents (created_at);
+
     CREATE TABLE IF NOT EXISTS complaints (
       id SERIAL PRIMARY KEY,
       user_id INTEGER NOT NULL REFERENCES users(id),
@@ -61,6 +64,7 @@ export async function initDb() {
       status TEXT NOT NULL DEFAULT 'PENDING_ANALYSIS',
       created_at TIMESTAMP NOT NULL DEFAULT NOW()
     );
+    CREATE INDEX IF NOT EXISTS incident_reporters ON complaints (incident_id, user_id);
   `);
   console.log("Database tables initialized.");
 }

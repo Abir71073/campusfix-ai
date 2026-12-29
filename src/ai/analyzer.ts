@@ -1,11 +1,28 @@
-export async function analyzeComplaint(description: string) {
+import { z } from 'zod';
+
+const level = z.enum(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']);
+const analysisSchema = z.discriminatedUnion('isValid', [
+  z.object({
+    isValid: z.literal(false), isProfane: z.boolean(), rejectionReason: z.string().trim().min(1)
+  }),
+  z.object({
+    isValid: z.literal(true), isProfane: z.literal(false),
+    category: z.enum(['Electrical', 'Plumbing', 'HVAC', 'Furniture', 'Networking',
+      'Laboratory Equipment', 'Cleanliness', 'Structural', 'Safety', 'Other']),
+    object: z.string(), problem: z.string().trim().min(1).max(2000),
+    duration: z.string(), safetyRisk: level, severity: level
+  })
+]);
+
+export async function analyzeComplaint(description: string, location: string) {
   try {
     if (!process.env.GROQ_API_KEY) {
       throw new Error("GROQ_API_KEY environment variable is required");
     }
 
-  const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
+      signal: AbortSignal.timeout(12000),
       headers: {
         "Authorization": `Bearer ${process.env.GROQ_API_KEY}`,
         "Content-Type": "application/json"
@@ -22,12 +39,12 @@ If valid, set isValid to true, and extract the details in English.
 Categories must be one of: Electrical, Plumbing, HVAC, Furniture, Networking, Laboratory Equipment, Cleanliness, Structural, Safety, Other.
 Severity must be one of: LOW, MEDIUM, HIGH, CRITICAL.
 SafetyRisk must be one of: LOW, MEDIUM, HIGH, CRITICAL.
-Provide a realistic fake latitude and longitude for this location on a generic university campus (center around 37.4275, -122.1697) in the lat and lng fields.
-Return ONLY valid JSON in this format: {"isValid": true, "rejectionReason": "", "isProfane": false, "category": "", "object": "", "location": "", "problem": "", "duration": "", "safetyRisk": "", "severity": "", "lat": 37.4275, "lng": -122.1697}`
+Include the affected object and distinguishing details in problem. Use the selected room as authoritative.
+Return ONLY valid JSON in this format: {"isValid": true, "rejectionReason": "", "isProfane": false, "category": "", "object": "", "problem": "", "duration": "", "safetyRisk": "", "severity": ""}`
           },
           {
             role: "user",
-            content: `Analyze the following infrastructure complaint: "${description}"`
+            content: JSON.stringify({ description, location })
           }
         ],
         response_format: { type: "json_object" }
@@ -39,10 +56,10 @@ Return ONLY valid JSON in this format: {"isValid": true, "rejectionReason": "", 
     }
     
     const data = await response.json();
-    return JSON.parse(data.choices[0].message.content.trim());
-  } catch (error) {
-    console.warn("AI analysis failed, using fallback rule-based system:", error);
-    return fallbackAnalyzeComplaint(description);
+    return { ...analysisSchema.parse(JSON.parse(data.choices[0].message.content)), location };
+  } catch {
+    console.warn("Using local complaint classification.");
+    return { ...fallbackAnalyzeComplaint(description), location };
   }
 }
 
@@ -51,22 +68,23 @@ function fallbackAnalyzeComplaint(description: string) {
   
   if (text.match(/fuck|shit|bitch|asshole|cunt|idiot|stupid|dumb/)) {
     return {
-      isValid: false,
+      isValid: false as const,
       isProfane: true,
       rejectionReason: "Inappropriate language detected. This incident has been logged and reported to the administration.",
     };
   }
   
-  if (text.match(/hello|hi|joke|homework|assignment|exam|grades|syllabus/)) {
+  if (text.match(/^(hello|hi|joke|homework|assignment|exam|grades|syllabus)[.! ]*$/)) {
     return {
-      isValid: false,
+      isValid: false as const,
       isProfane: false,
       rejectionReason: "This system is only for reporting campus infrastructure and maintenance issues.",
     };
   }
   
   let category = "Other";
-  if (text.match(/power|electricity|plug|socket|wire|fan|ac|air condition|light|bulb|switch/)) category = "Electrical";
+  if (/\b(ac|hvac|air condition\w*)\b/.test(text)) category = "HVAC";
+  else if (text.match(/power|electricity|plug|socket|wire|fan|light|bulb|switch/)) category = "Electrical";
   else if (text.match(/water|leak|pipe|sink|toilet|washroom|plumbing/)) category = "Plumbing";
   else if (text.match(/wifi|network|internet|router|switch|connection/)) category = "Networking";
   else if (text.match(/chair|table|desk|door|window|furniture/)) category = "Furniture";
@@ -77,8 +95,8 @@ function fallbackAnalyzeComplaint(description: string) {
   else if (text.match(/water/)) object = "Water Pipe";
   else if (text.match(/wifi/)) object = "Wi-Fi";
   
-  let severity = "LOW";
-  let safetyRisk = "LOW";
+  let severity: z.infer<typeof level> = "LOW";
+  let safetyRisk: z.infer<typeof level> = "LOW";
   
   if (text.match(/critical|emergency|danger|hazard|fire|smoke|spark|flood/)) {
     severity = "CRITICAL";
@@ -92,31 +110,35 @@ function fallbackAnalyzeComplaint(description: string) {
   }
   
   return {
-    isValid: true,
+    isValid: true as const,
     rejectionReason: "",
     category,
     object,
-    location: "Unspecified (Fallback)",
-    problem: description.length > 50 ? description.substring(0, 47) + "..." : description,
+    problem: description,
     duration: "Unknown",
     safetyRisk,
     severity,
-    lat: 37.4275 + (Math.random() - 0.5) * 0.01,
-    lng: -122.1697 + (Math.random() - 0.5) * 0.01
   };
 }
 
-export async function clusterComplaint(newComplaint: any, existingIncidents: any[]) {
-  // If there are no existing incidents, return null (no match)
-  if (!existingIncidents || existingIncidents.length === 0) return null;
-  
-  try {
-    if (!process.env.GROQ_API_KEY) {
-      throw new Error("GROQ_API_KEY environment variable is required");
-    }
+type Candidate = { id: string; description: string; category: string; location: string; object?: string | null };
+type Report = Pick<Candidate, 'category' | 'location'> & { problem: string };
 
+function normalize(value: string) {
+  return value.toLowerCase().trim().replace(/\s+/g, ' ');
+}
+
+export async function clusterComplaint(newComplaint: Report, candidates: Candidate[]) {
+  const existingIncidents = candidates.filter(c => c.location === newComplaint.location).slice(0, 5);
+  const exact = existingIncidents.find(c => c.category === newComplaint.category &&
+    normalize(c.description) === normalize(newComplaint.problem));
+  if (exact) return exact.id;
+  if (!existingIncidents.length || !process.env.GROQ_API_KEY) return null;
+
+  try {
     const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
+      signal: AbortSignal.timeout(12000),
       headers: {
         "Authorization": `Bearer ${process.env.GROQ_API_KEY}`,
         "Content-Type": "application/json"
@@ -128,7 +150,9 @@ export async function clusterComplaint(newComplaint: any, existingIncidents: any
             role: "system",
             content: `Determine if the new complaint refers to the exact same underlying real-world problem as one of the existing incidents.
 Return a pure JSON object.
-Consider semantic similarity, location, and object.
+Compare the affected equipment, position within the room and symptoms. Categories are hints.
+The same ceiling fan may be tagged Electrical or HVAC. Different appliances, conflicting
+positions or unrelated faults are separate incidents. If uncertain, keep them separate.
 Return ONLY valid JSON in this format: {"isDuplicate": true|false, "matchedIncidentId": "ID or null", "confidence": 0-100}`
           },
           {
@@ -145,36 +169,21 @@ Return ONLY valid JSON in this format: {"isDuplicate": true|false, "matchedIncid
     }
 
     const data = await response.json();
-    const result = JSON.parse(data.choices[0].message.content.trim());
+    const result = z.object({
+      isDuplicate: z.boolean(),
+      matchedIncidentId: z.string().nullable(),
+      confidence: z.number().min(0).max(100)
+    }).parse(JSON.parse(data.choices[0].message.content));
 
-    if (result.isDuplicate && result.confidence > 75 && result.matchedIncidentId) {
+    if (result.isDuplicate && result.confidence > 75 &&
+        existingIncidents.some(c => c.id === result.matchedIncidentId)) {
       return result.matchedIncidentId;
     }
-    return null;
-  } catch (error) {
-    console.warn("AI clustering failed, using fallback rule-based system:", error);
-    return fallbackClusterComplaint(newComplaint, existingIncidents);
-  }
+  }  catch (error) {
+  console.error(
+    "Groq Error:",
+    error instanceof Error ? error.message : "Unknown error"
+  );
 }
-
-function fallbackClusterComplaint(newComplaint: any, existingIncidents: any[]) {
-  const newObj = newComplaint.object?.toLowerCase() || "";
-  const newLoc = newComplaint.location?.toLowerCase() || "";
-  const newProb = newComplaint.problem?.toLowerCase() || "";
-
-  for (const inc of existingIncidents) {
-    if (inc.category === newComplaint.category) {
-      const incDesc = inc.description.toLowerCase();
-      const incLoc = inc.location.toLowerCase();
-      
-      const objMatch = newObj && incDesc.includes(newObj);
-      const locMatch = newLoc && (incLoc.includes(newLoc) || newLoc.includes(incLoc));
-      const probMatch = newProb && incDesc.includes(newProb);
-
-      if ((objMatch && locMatch) || probMatch) {
-        return inc.id;
-      }
-    }
-  }
   return null;
 }
